@@ -5,6 +5,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	tgbotapi "github.com/0x0BSoD/telegram-bot-api"
@@ -27,6 +28,10 @@ func (h *handler) handleMessage(update tgbotapi.Update) {
 		if err != nil {
 			h.tClient.SendError(fmt.Sprintf("add torrent by file failed, %v", err))
 			return
+		}
+
+		if imgPath != "" {
+			defer os.Remove(imgPath)
 		}
 
 		catList := extractKeys(h.trClient.Categories)

@@ -3,7 +3,6 @@
 package app
 
 import (
-	"bytes"
 	"fmt"
 	"strings"
 
@@ -18,148 +17,117 @@ func (h *handler) handleInline(update tgbotapi.Update) {
 		return
 	}
 
-	messageID := update.CallbackQuery.Message.MessageID
-	h.tClient.SetChatID(update.CallbackQuery.Message.Chat.ID)
+	query := update.CallbackQuery
+	// Telegram omits Message for inline-mode and very old messages.
+	if query.Message == nil {
+		return
+	}
+	messageID := query.Message.MessageID
+	h.tClient.SetChatID(query.Message.Chat.ID)
 
-	if strings.Contains(update.CallbackQuery.Data, "add") {
-		addTorrent(update.CallbackQuery.Data, messageID, h.tClient, h.trClient)
+	// Prefix match: a torrent hash may itself contain "add".
+	if strings.HasPrefix(query.Data, "add-") || strings.HasPrefix(query.Data, "file+add-") {
+		addTorrent(query.Data, messageID, h.tClient, h.trClient)
+		return
 	}
 
-	if strings.Contains(update.CallbackQuery.Data, "_") {
-		request := strings.Split(update.CallbackQuery.Data, "_")
-		hash := request[1]
-		switch request[0] {
-		case "open", "update", "delete-no", "prior-no":
-			torrent, err := h.trClient.Details(hash)
-			if err != nil {
-				h.tClient.SendError(fmt.Sprintf("get torrent failed, %v", err))
-				return
-			}
+	action, hash, ok := strings.Cut(query.Data, "_")
+	if !ok {
+		return
+	}
 
-			replyMarkup := telegram.TorrentDetailKbd(hash, torrent.StatusCode)
-
-			editMessageWrapperHash(messageID, update.CallbackQuery.Message.Text, h.tClient, telegram.TmplTorrent(), &replyMarkup, torrent)
-		case "delete":
-			torrent, err := h.trClient.Details(hash)
-			if err != nil {
-				h.tClient.SendError(fmt.Sprintf("get torrent failed, %v", err))
-				return
-			}
-
-			replyMarkup := telegram.TorrentDeleteKbd(hash)
-
-			editMessageWrapperHash(messageID, update.CallbackQuery.Message.Text, h.tClient, telegram.TmplTorrent(), replyMarkup, torrent)
-		case "delete-yes", "delete-yes+data":
-			err := h.trClient.Delete(hash, strings.HasSuffix(request[0], "data"))
-			if err != nil {
-				h.tClient.SendError(fmt.Sprintf("remove torrent failed, %v", err))
-				return
-			}
-
-			if err := h.tClient.SendEditedMessage(messageID, "Removed", nil); err != nil {
-				h.tClient.SendError(fmt.Sprintf("send torrent deleted failed, %v", err))
-				return
-			}
-		case "files":
-			var result struct {
-				Files []transmission.TorrentFilesItem
-			}
-			result.Files = h.trClient.GetFiles(hash)
-			var buf bytes.Buffer
-			if err := telegram.TmplTorrentFilesListItem().Execute(&buf, result); err != nil {
-				h.tClient.SendError(fmt.Sprintf("tmpl torrent file item failed, %v", err))
-				return
-			}
-
-			if err := h.tClient.SendMessage(buf.String(), nil); err != nil {
-				h.tClient.SendError(fmt.Sprintf("send torrent file item failed, %v", err))
-				return
-			}
-		case "start", "stop":
-			torrent, err := h.trClient.Details(hash)
-			if err != nil {
-				h.tClient.SendError(fmt.Sprintf("get torrent failed, %v", err))
-				return
-			}
-
-			var buf bytes.Buffer
-			if err := telegram.TmplTorrent().Execute(&buf, torrent); err != nil {
-				h.tClient.SendError(fmt.Sprintf("tmpl torrent failed, %v", err))
-				return
-			}
-
-			replyWaitMarkup := telegram.TorrentDetailKbd(hash, -1)
-			if err := h.tClient.SendEditedMessage(messageID, buf.String(), &replyWaitMarkup); err != nil {
-				h.tClient.SendError(fmt.Sprintf("send torrent details failed, %v", err))
-				return
-			}
-
-			if err := h.trClient.StartStop(hash, request[0]); err != nil {
-				h.tClient.SendError(fmt.Sprintf("torrent start/stop failed, %v", err))
-				return
-			}
-
-			replyMarkup := telegram.TorrentDetailKbd(hash, torrent.StatusCode)
-			if err := h.tClient.SendEditedMessage(messageID, buf.String(), &replyMarkup); err != nil {
-				h.tClient.SendError(fmt.Sprintf("send torrent details failed, %v", err))
-				return
-			}
-		case "priority":
-			torrent, err := h.trClient.Details(hash)
-			if err != nil {
-				h.tClient.SendError(fmt.Sprintf("get torrent failed, %v", err))
-				return
-			}
-
-			var buf bytes.Buffer
-			if err := telegram.TmplTorrent().Execute(&buf, torrent); err != nil {
-				h.tClient.SendError(fmt.Sprintf("tmpl torrent failed, %v", err))
-				return
-			}
-
-			replyMarkup := telegram.TorrentQueueKbd(hash)
-			if err := h.tClient.SendEditedMessage(messageID, buf.String(), &replyMarkup); err != nil {
-				h.tClient.SendError(fmt.Sprintf("send torrent details failed, %v", err))
-				return
-			}
-		case "prior-top", "prior-up", "prior-down", "prior-bottom":
-			err := h.trClient.Priority(request[1], request[0])
-			if err != nil {
-				h.tClient.SendError(fmt.Sprintf("change torrent priority failed, %v", err))
-				return
-			}
-
-			torrent, err := h.trClient.Details(hash)
-			if err != nil {
-				h.tClient.SendError(fmt.Sprintf("get torrent failed, %v", err))
-				return
-			}
-
-			var buf bytes.Buffer
-			if err := telegram.TmplTorrent().Execute(&buf, torrent); err != nil {
-				h.tClient.SendError(fmt.Sprintf("tmpl torrent failed, %v", err))
-				return
-			}
-
-			replyMarkup := telegram.TorrentDetailKbd(hash, torrent.StatusCode)
-			if err := h.tClient.SendEditedMessage(messageID, buf.String(), &replyMarkup); err != nil {
-				h.tClient.SendError(fmt.Sprintf("send torrent details failed, %v", err))
-				return
-			}
-		case "json":
-			config, err := h.trClient.SessionJSONConfig()
-			if err != nil {
-				h.tClient.SendError(fmt.Sprintf("get config failed, %v", err))
-				return
-			}
-
-			if err := h.tClient.SendMessage(config, nil); err != nil {
-				h.tClient.SendError(fmt.Sprintf("send config failed, %v", err))
-				return
-			}
-		default:
-			h.tClient.SendError("I don't know that command. handleInline")
+	switch action {
+	case "update":
+		torrent, text, ok := h.details(hash)
+		// Telegram rejects an edit that changes nothing.
+		if !ok || sameText(query.Message.Text, text) {
 			return
 		}
+		h.edit(messageID, text, telegram.TorrentDetailKbd(hash, torrent.StatusCode))
+	case "open", "delete-no", "prior-no":
+		h.showDetails(messageID, hash)
+	case "delete":
+		if _, text, ok := h.details(hash); ok {
+			h.edit(messageID, text, telegram.TorrentDeleteKbd(hash))
+		}
+	case "delete-yes", "delete-yes+data":
+		if err := h.trClient.Delete(hash, strings.HasSuffix(action, "data")); err != nil {
+			h.tClient.SendError(fmt.Sprintf("remove torrent failed, %v", err))
+			return
+		}
+
+		if err := h.tClient.SendEditedMessage(messageID, "Removed", nil); err != nil {
+			h.tClient.SendError(fmt.Sprintf("send torrent deleted failed, %v", err))
+		}
+	case "files":
+		files, err := h.trClient.GetFiles(hash)
+		if err != nil {
+			h.tClient.SendError(fmt.Sprintf("get torrent files failed, %v", err))
+			return
+		}
+		sendMessageWrapper(h.tClient, telegram.TmplTorrentFilesListItem(), nil,
+			struct {
+				Files []transmission.TorrentFilesItem
+			}{files})
+	case "start", "stop":
+		_, text, ok := h.details(hash)
+		if !ok || !h.edit(messageID, text, telegram.TorrentDetailKbd(hash, -1)) {
+			return
+		}
+
+		if err := h.trClient.StartStop(hash, action); err != nil {
+			h.tClient.SendError(fmt.Sprintf("torrent start/stop failed, %v", err))
+			return
+		}
+		h.showDetails(messageID, hash)
+	case "priority":
+		if _, text, ok := h.details(hash); ok {
+			h.edit(messageID, text, telegram.TorrentQueueKbd(hash))
+		}
+	case "prior-top", "prior-up", "prior-down", "prior-bottom":
+		if err := h.trClient.Priority(hash, action); err != nil {
+			h.tClient.SendError(fmt.Sprintf("change torrent priority failed, %v", err))
+			return
+		}
+		h.showDetails(messageID, hash)
+	case "json":
+		config, err := h.trClient.SessionJSONConfig()
+		if err != nil {
+			h.tClient.SendError(fmt.Sprintf("get config failed, %v", err))
+			return
+		}
+		sendMessageWrapper(h.tClient, nil, nil, config)
+	default:
+		h.tClient.SendError("I don't know that command. handleInline")
+	}
+}
+
+// details loads and renders a torrent. On failure it reports to the chat and returns false.
+func (h *handler) details(hash string) (transmission.Torrent, string, bool) {
+	torrent, err := h.trClient.Details(hash)
+	if err != nil {
+		h.tClient.SendError(fmt.Sprintf("get torrent failed, %v", err))
+		return torrent, "", false
+	}
+
+	text, err := renderDetails(torrent)
+	if err != nil {
+		h.tClient.SendError(fmt.Sprintf("tmpl torrent failed, %v", err))
+		return torrent, "", false
+	}
+	return torrent, text, true
+}
+
+func (h *handler) edit(messageID int, text string, kbd tgbotapi.InlineKeyboardMarkup) bool {
+	if err := h.tClient.SendEditedMessage(messageID, text, &kbd); err != nil {
+		h.tClient.SendError(fmt.Sprintf("send torrent details failed, %v", err))
+		return false
+	}
+	return true
+}
+
+func (h *handler) showDetails(messageID int, hash string) {
+	if torrent, text, ok := h.details(hash); ok {
+		h.edit(messageID, text, telegram.TorrentDetailKbd(hash, torrent.StatusCode))
 	}
 }

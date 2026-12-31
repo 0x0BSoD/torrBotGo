@@ -25,13 +25,10 @@ type Config struct {
 		ErrorMedia     string `yaml:"error_media"`
 		AutoCategories bool   `yaml:"auto_categories"`
 		Dirs           struct {
-			Images     string `yaml:"images"`
-			Working    string `yaml:"working"`
-			Download   string `yaml:"download"`
-			Categories map[string]struct {
-				Path    string `yaml:"path"`
-				Matcher string `yaml:"matcher"`
-			} `yaml:"categories"`
+			Images     string                     `yaml:"images"`
+			Working    string                     `yaml:"working"`
+			Download   string                     `yaml:"download"`
+			Categories intTransmission.Categories `yaml:"categories"`
 		} `yaml:"dirs"`
 	} `yaml:"app"`
 
@@ -57,6 +54,8 @@ func New(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("config file not found, %w", err)
 	}
+
+	defer f.Close()
 
 	b, err := io.ReadAll(f)
 	if err != nil {

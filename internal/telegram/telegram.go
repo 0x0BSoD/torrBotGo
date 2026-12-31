@@ -5,10 +5,15 @@ package telegram
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"time"
 
 	tgbotapi "github.com/0x0BSoD/telegram-bot-api"
 	"go.uber.org/zap"
 )
+
+// httpTimeout must stay above the 60s getUpdates long poll.
+const httpTimeout = 90 * time.Second
 
 type Client struct {
 	BotAPI         *tgbotapi.BotAPI
@@ -21,7 +26,7 @@ type Client struct {
 }
 
 func New(token, mediaPath, errorMediaPath string, log *zap.Logger) (*Client, error) {
-	b, err := tgbotapi.NewBotAPI(token)
+	b, err := tgbotapi.NewBotAPIWithClient(token, &http.Client{Timeout: httpTimeout})
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +94,7 @@ func (c *Client) SendError(text string) {
 	msg.Caption = text
 
 	if _, err := c.BotAPI.Send(msg); err != nil {
-		c.logger.Sugar().Panicf("SendError failed, %s", err)
+		c.logger.Sugar().Errorf("SendError failed, %s", err)
 	}
 }
 
@@ -103,7 +108,7 @@ func (c *Client) RemoveMessage(messageID int) error {
 	return nil
 }
 
-func (c *Client) SendEditedMessage(messageID int, text string, replyMarkup any) error {
+func (c *Client) SendEditedMessage(messageID int, text string, replyMarkup *tgbotapi.InlineKeyboardMarkup) error {
 	if text == "" {
 		return fmt.Errorf("message cannot be empty")
 	}
@@ -112,7 +117,7 @@ func (c *Client) SendEditedMessage(messageID int, text string, replyMarkup any) 
 	msg.ParseMode = "MarkdownV2"
 
 	if replyMarkup != nil {
-		msg.ReplyMarkup = replyMarkup.(*tgbotapi.InlineKeyboardMarkup)
+		msg.ReplyMarkup = replyMarkup
 	}
 
 	if _, err := c.BotAPI.Send(msg); err != nil {

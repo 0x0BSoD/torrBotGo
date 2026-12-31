@@ -161,7 +161,7 @@ func (c *Client) AddByMagnet(operation string) (string, error) {
 // Extracts torrent metadata and attempts to fetch additional information from RuTracker.
 // Returns: suggested category::torrent name, image path (if available), error.
 func (c *Client) AddByFileDialog(directURL string) (string, string, error) {
-	resp, err := http.Get(directURL)
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Get(directURL)
 	if err != nil {
 		return "", "", err
 	}
@@ -223,7 +223,8 @@ func (c *Client) AddByFileDialog(directURL string) (string, string, error) {
 		}
 
 		_, err = io.Copy(file, resp.Body)
-		if err != nil {
+		if err = errors.Join(err, file.Close()); err != nil {
+			_ = os.Remove(imgPath)
 			return "", "", err
 		}
 
@@ -266,7 +267,7 @@ func (c *Client) AddByFile(operation string) (string, error) {
 func (c *Client) Details(hash string) (Torrent, error) {
 	torrent, ok := c.cache.GetByHash(hash)
 	if !ok {
-		return Torrent{}, errors.New("torrent not found")
+		return Torrent{}, ErrorTorrentNotFound
 	}
 
 	var active bool
@@ -283,7 +284,7 @@ func (c *Client) Details(hash string) (Torrent, error) {
 
 	return Torrent{
 		ID:             torrent.ID,
-		Peers:          len(*torrent.Peers),
+		Peers:          torrent.PeersConnected,
 		Downloading:    torrent.Status == transmission.StatusDownloading,
 		PosInQ:         torrent.QueuePosition,
 		Active:         active,
@@ -319,10 +320,21 @@ func (c *Client) Delete(hash string, rmfiles bool) error {
 
 // GetFiles retrieves the list of files within a torrent.
 // Returns formatted file information including name, size, and download status.
-func (c *Client) GetFiles(hash string) []TorrentFilesItem {
-	t, _ := c.cache.GetByHash(hash)
-	files := *t.Files
-	filesStats := *t.FileStats
+func (c *Client) GetFiles(hash string) ([]TorrentFilesItem, error) {
+	t, ok := c.cache.GetByHash(hash)
+	if !ok {
+		return nil, ErrorTorrentNotFound
+	}
+
+	// Copy: Get overwrites the struct, and the cached one is shared.
+	full := *t
+	if err := full.Get(); err != nil {
+		return nil, err
+	}
+	if full.Files == nil || full.FileStats == nil || len(*full.Files) != len(*full.FileStats) {
+		return nil, ErrorTorrentNotFound
+	}
+	files, filesStats := *full.Files, *full.FileStats
 	var result []TorrentFilesItem
 
 	for i := range len(files) {
@@ -333,14 +345,17 @@ func (c *Client) GetFiles(hash string) []TorrentFilesItem {
 		})
 	}
 
-	return result
+	return result, nil
 }
 
 // StartStop starts or stops a torrent based on the operation.
 // Valid operations: "start" to begin downloading/seeding, "stop" to pause.
 // Waits for the operation to complete with a timeout of 10 seconds.
 func (c *Client) StartStop(hash, op string) error {
-	t, _ := c.cache.GetByHash(hash)
+	t, ok := c.cache.GetByHash(hash)
+	if !ok {
+		return ErrorTorrentNotFound
+	}
 
 	switch op {
 	case "start":
@@ -364,7 +379,10 @@ func (c *Client) StartStop(hash, op string) error {
 		case <-ctx.Done():
 			return errors.New("torrent state change timeout exceeded")
 		case <-ticker.C:
-			t, _ := c.cache.GetByHash(hash)
+			t, ok := c.cache.GetByHash(hash)
+			if !ok {
+				return ErrorTorrentNotFound
+			}
 			switch op {
 			case "start":
 				if t.Status != transmission.StatusStopped {
@@ -383,7 +401,10 @@ func (c *Client) StartStop(hash, op string) error {
 // Valid actions: "prior-top", "prior-up", "prior-down", "prior-bottom".
 // Returns error if the operation fails or action is invalid.
 func (c *Client) Priority(hash string, action string) error {
-	t, _ := c.cache.GetByHash(hash)
+	t, ok := c.cache.GetByHash(hash)
+	if !ok {
+		return ErrorTorrentNotFound
+	}
 
 	whatS := strings.Split(action, "-")[1]
 	switch whatS {

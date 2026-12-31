@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 
 	glh "github.com/0x0BSoD/goLittleHelpers"
 	"go.uber.org/zap"
@@ -16,17 +17,20 @@ import (
 	"github.com/0x0BSoD/transmission"
 )
 
+// Categories maps a category name to its download subdirectory and matcher list.
+type Categories map[string]struct {
+	Path    string `yaml:"path"`
+	Matcher string `yaml:"matcher"`
+}
+
 type Client struct {
 	API        *transmission.Client
-	Categories map[string]struct {
-		Path    string `yaml:"path"`
-		Matcher string `yaml:"matcher"`
-	}
-	logger    *zap.Logger
-	eventBus  *events.Bus
-	cache     *cache.Torrents
-	mediaPath string
-	storage   struct {
+	Categories Categories
+	logger     *zap.Logger
+	eventBus   *events.Bus
+	cache      *cache.Torrents
+	mediaPath  string
+	storage    struct {
 		tFile      []byte
 		magnetLink string
 	}
@@ -38,12 +42,9 @@ type Config struct {
 	Password   string
 	EventBus   *events.Bus
 	Logger     *zap.Logger
-	Categories map[string]struct {
-		Path    string `yaml:"path"`
-		Matcher string `yaml:"matcher"`
-	}
-	MediaPath string
-	Custom    transmission.SetSessionArgs
+	Categories Categories
+	MediaPath  string
+	Custom     transmission.SetSessionArgs
 }
 
 type Status struct {
@@ -69,9 +70,10 @@ type SessionConfig struct {
 
 func New(cfg *Config) (*Client, error) {
 	conf := transmission.Config{
-		Address:  cfg.URI,
-		User:     cfg.User,
-		Password: cfg.Password,
+		Address:    cfg.URI,
+		User:       cfg.User,
+		Password:   cfg.Password,
+		HTTPClient: &http.Client{Transport: &sessionTransport{}, Timeout: rpcTimeout},
 	}
 
 	t, err := transmission.New(conf)
@@ -84,7 +86,7 @@ func New(cfg *Config) (*Client, error) {
 		cfg.Logger.Info("setting custom transmission parameters")
 		err := t.Session.Set(cfg.Custom)
 		if err != nil {
-			cfg.Logger.Sugar().Errorf("getting tg updates failed: %w", err)
+			cfg.Logger.Sugar().Errorf("setting custom transmission parameters failed: %v", err)
 			return nil, err
 		}
 	}
@@ -95,7 +97,7 @@ func New(cfg *Config) (*Client, error) {
 		return nil, err
 	}
 
-	tMap, err := t.GetTorrentMap()
+	tMap, err := fetchTorrents(t)
 	if err != nil {
 		return nil, err
 	}

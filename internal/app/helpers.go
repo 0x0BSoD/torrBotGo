@@ -8,7 +8,6 @@ import (
 	"strings"
 	"text/template"
 
-	glh "github.com/0x0BSoD/goLittleHelpers"
 	"github.com/0x0BSoD/transmission"
 
 	"github.com/0x0BSoD/torrBotGo/internal/telegram"
@@ -39,11 +38,7 @@ func renderTorrent(torrent *transmission.Torrent) (string, error) {
 	return buf.String(), nil
 }
 
-func extractKeys(input map[string]struct {
-	Path    string `yaml:"path"`
-	Matcher string `yaml:"matcher"`
-},
-) []string {
+func extractKeys(input intTransmission.Categories) []string {
 	result := make([]string, len(input))
 	i := 0
 	for name := range input {
@@ -71,28 +66,16 @@ func sendMessageWrapper(tClient *telegram.Client, tmpl *template.Template, kbd, 
 	}
 }
 
-func editMessageWrapperHash(messageID int, oldMessage string, tClient *telegram.Client, tmpl *template.Template, kbd, data any) {
-	toSend := data
+func renderDetails(torrent intTransmission.Torrent) (string, error) {
+	var buf bytes.Buffer
+	err := telegram.TmplTorrent().Execute(&buf, torrent)
+	return buf.String(), err
+}
 
-	if tmpl != nil {
-		var buf bytes.Buffer
-		if err := tmpl.Execute(&buf, data); err != nil {
-			tClient.SendError(fmt.Sprintf("template execute failed, %v", err))
-			return
-		}
-		toSend = buf.String()
-	}
-
-	oldHash := glh.GetMD5Hash(strings.ReplaceAll(strings.ReplaceAll(oldMessage, "`", ""), "\n", ""))
-	newHash := glh.GetMD5Hash(strings.ReplaceAll(strings.ReplaceAll(toSend.(string), "`", ""), "\n", ""))
-	if newHash == oldHash {
-		return
-	}
-
-	if err := tClient.SendEditedMessage(messageID, toSend.(string), kbd); err != nil {
-		tClient.SendError(fmt.Sprintf("send torrent deleted failed, %v", err))
-		return
-	}
+// sameText compares a rendered message with the plain text Telegram returned for it.
+func sameText(a, b string) bool {
+	plain := strings.NewReplacer("`", "", "\n", "")
+	return plain.Replace(a) == plain.Replace(b)
 }
 
 func addTorrent(query string, messageID int, tClient *telegram.Client, trClient *intTransmission.Client) {

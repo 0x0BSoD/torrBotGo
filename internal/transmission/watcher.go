@@ -14,6 +14,25 @@ import (
 
 const doneEpsilon = 0.9999
 
+// pollFields is what the cache needs. Per-file, peer and piece data can reach
+// megabytes per poll, GetFiles loads it on demand.
+var pollFields = []string{
+	"id", "hashString", "name", "status", "errorString", "percentDone", "leftUntilDone",
+	"totalSize", "rateDownload", "rateUpload", "queuePosition", "peersConnected",
+}
+
+func fetchTorrents(api *transmission.Client) (transmission.TorrentMap, error) {
+	torrents, err := api.GetTorrents(pollFields)
+	if err != nil {
+		return nil, err
+	}
+	result := make(transmission.TorrentMap, len(torrents))
+	for _, t := range torrents {
+		result[t.HashString] = t
+	}
+	return result, nil
+}
+
 // StartCacheUpdater - watcher that compare current torrent state and stored in memory
 func (c *Client) StartCacheUpdater(ctx context.Context, interval time.Duration) {
 	t := time.NewTicker(interval)
@@ -37,7 +56,7 @@ func (c *Client) StartCacheUpdater(ctx context.Context, interval time.Duration) 
 }
 
 func (c *Client) updateCache(ctx context.Context) error {
-	tMap, err := c.API.GetTorrentMap()
+	tMap, err := fetchTorrents(c.API)
 	if err != nil {
 		return fmt.Errorf("updateCache: fetch: %w", err)
 	}

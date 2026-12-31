@@ -4,14 +4,20 @@
 package transmission
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 )
 
 func httpClient() *http.Client {
 	client := http.Client{
+		Timeout: 30 * time.Second,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
 			r.URL.Opaque = r.URL.Path
 			return nil
 		},
@@ -20,11 +26,7 @@ func httpClient() *http.Client {
 	return &client
 }
 
-func matchCategory(input []string, categories map[string]struct {
-	Path    string `yaml:"path"`
-	Matcher string `yaml:"matcher"`
-},
-) string {
+func matchCategory(input []string, categories Categories) string {
 	for i, j := range categories {
 		matchers := strings.Split(j.Matcher, ",")
 		for _, k := range input {
